@@ -1,0 +1,11 @@
+{
+  "nazwa": "Wielki wybuch, ujęcie 6: ogień i dym",
+  "folder": "animacja",
+  "blend": "wybuch_dym11.blend",
+  "skrypt": "kula12.py",
+  "argumenty": ["{W}", "{H}", "6:{f}"],
+  "pliki": ["*.py", "proby/rak9.npz", "ember/vdb_rakieta/*.vdb"],
+  "pliki_klatki": ["!sym/kula12/w_{f:4}.npz", "!ember/vdb_dlugi/wybuch_dlugi_{f-240}.vdb", "ember/vdb_kurz/kurz_{f}.vdb", "ember/vdb_odlamki/ogien_{f}.vdb"],
+  "wyniki": ["sym/kula12/dym_6_{f:4}.exr"],
+  "klatki": "243-305", "W": 1280, "H": 720, "paczka": 1
+}

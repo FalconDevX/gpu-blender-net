@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Farma Blender</title>
+<style>
+:root{--t:#f1e7d6;--p:#a99a83;--tlo:#17140f;--k:#221d16;--l:#3a3226;--a:#e8862e;--ok:#8fbf6a;--zle:#ef7b62}
+*{box-sizing:border-box}body{margin:0;background:var(--tlo);color:var(--t);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1040px;margin:0 auto;padding:24px 20px 60px}h1{font-size:22px;margin:0}h2{font-size:17px;margin:34px 0 10px}
+.link{background:var(--k);border:1px solid var(--l);border-radius:10px;padding:14px 18px;margin-top:16px}
+.link b{font:600 21px Consolas,monospace;color:var(--a);user-select:all;overflow-wrap:anywhere}
+.w{border-top:1px solid var(--l);padding:12px 0;display:flex;gap:14px;align-items:center;flex-wrap:wrap}.w>.g{flex:1 1 340px;min-width:0}
+.p{color:var(--p);font-size:13.5px;overflow-wrap:anywhere}.zle{color:var(--zle);font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:110px;overflow:auto}
+.pas{height:8px;background:var(--l);border-radius:4px;overflow:hidden;margin:6px 0}.pas i{display:block;height:100%;background:var(--a)}.pas.ok i{background:var(--ok)}
+button,select,input{font:inherit;color:var(--t);background:var(--k);border:1px solid var(--l);border-radius:7px;padding:6px 11px}button{cursor:pointer}button:hover{border-color:var(--a)}
+button.gl{background:var(--a);border-color:var(--a);color:#17140f;font-weight:600}:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;align-items:end;background:var(--k);border:1px solid var(--l);border-radius:10px;padding:16px}
+form label{display:grid;gap:4px;font-size:13.5px;color:var(--p)}form .sz{grid-column:1/-1}form input,form select{background:var(--tlo);width:100%}
+.kr{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--p);margin-right:7px}.kr.ok{background:var(--ok)}[hidden]{display:none!important}
+</style></head><body><main>
+<h1>Farma Blender</h1>
+<div class="link">Na drugim komputerze wpisz w przeglądarce:<br><b id="adres">...</b><div class="p" id="inne"></div><div class="p" id="zip"></div></div>
+<h2>Komputery</h2><div id="slave"></div><p><button id="lok"></button></p>
+<h2>Zadania</h2><div id="zad"></div>
+<h2>Dodaj zadanie</h2>
+<form id="f">
+ <label class="sz">Co renderować<select name="preset"></select></label>
+ <label class="sz" id="lb">Plik .blend (w folderze projektu)<input name="blend" placeholder="animacja\scena.blend"></label>
+ <label>Klatki<input name="klatki" placeholder="1-240"></label>
+ <label>Szerokość<input name="W" type="number" min="1"></label><label>Wysokość<input name="H" type="number" min="1"></label>
+ <label id="lp">Próbki<input name="probki" type="number" min="1" placeholder="jak w pliku"></label>
+ <label id="lf">Format<select name="format"><option>PNG<option>EXR</select></label>
+ <label>Klatek na raz<input name="paczka" type="number" min="1"></label>
+ <button class="gl">Dodaj</button><div class="zle sz" id="blad" role="alert"></div>
+</form>
+</main><script>
+const $=i=>document.getElementById(i),F=$('f').elements;let D=null,podpis='';
+function el(t,c,x,...d){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;e.append(...d);return e}
+async function api(co,b){const r=await fetch('/panel/'+co,{method:b?'POST':'GET',headers:{'X-Farma':'1'},body:b&&JSON.stringify(b)});const j=await r.json();if(!r.ok)throw Error(j.blad||'Błąd');return j}
+async function akcja(b){try{await api('akcja',b);$('blad').textContent=''}catch(e){$('blad').textContent=e.message}odswiez()}
+function guzik(t,b){const e=el('button','',t);e.onclick=()=>akcja(b);return e}
+function wybor(lista,w,opis,f){const s=el('select');s.setAttribute('aria-label',opis);for(const[a,b]of lista){const o=el('option','',b);o.value=a;s.append(o)}s.value=w;s.onchange=()=>f(s.value);return s}
+const STAN={aktywne:'w kolejce',pauza:'pauza',gotowe:'gotowe',sprawdzam:'sprawdzam plik...',blad:'błąd'};
+function rysuj(){
+ $('adres').textContent=D.adresy[0]||'brak sieci';$('inne').textContent=D.adresy.length>1?'Nie działa? Spróbuj: '+D.adresy.slice(1).join('  lub  '):'';
+ $('zip').textContent=D.zip?'':'Pakuję Blendera dla innych komputerów, jeszcze chwila...';
+ $('lok').textContent=D.lokalny?'Nie renderuj na tym komputerze':'Renderuj też na tym komputerze';$('lok').onclick=()=>akcja({akcja:'lokalny',wl:!D.lokalny});
+ if(document.activeElement.tagName!='SELECT'||document.activeElement.form){
+ $('slave').replaceChildren(...(D.slave.length?D.slave.map(s=>{const g=el('div','g','',el('span','kr'+(s.zyje?' ok':'')),el('b','',s.nazwa+(s.lokalny?' (ten komputer)':'')),el('div','p',s.karty.join(', ')||'nie widzę karty'),el('div','p',s.zyje?[s.co,s.gpu,'klatek: '+s.klatek].filter(Boolean).join(' · '):'nie odpowiada'));if(s.powod)g.append(el('div','zle',s.powod));
+  return el('div','w','',g,wybor([['','Wszystkie zadania'],...D.zadania.map(z=>[z.id,'Tylko: '+z.nazwa])],s.ust.zadanie,'Zadanie',v=>akcja({akcja:'slave',id:s.id,zadanie:v})),wybor(['auto','OPTIX','CUDA','HIP','ONEAPI','CPU'].map(x=>[x,x=='auto'?'Karta: auto':x]),s.ust.gpu,'Tryb karty',v=>akcja({akcja:'slave',id:s.id,gpu:v})),guzik(s.ust.wl?'Wyłącz':'Włącz',{akcja:'slave',id:s.id,wl:!s.ust.wl}))}):[el('p','p','Jeszcze nikt się nie podłączył.')]));}
+ $('zad').replaceChildren(...(D.zadania.length?D.zadania.map(z=>{const i=el('i');i.style.width=(z.razem?100*z.gotowe/z.razem:0)+'%';
+  const g=el('div','g','',el('b','',z.nazwa),el('div','pas'+(z.stan=='gotowe'?' ok':''),'',i),el('div','p',[STAN[z.stan],z.gotowe+' z '+z.razem+' klatek',z.teraz&&'teraz liczy się '+z.teraz,z.czeka&&z.czeka+' czeka na dane',z.bledne&&z.bledne+' nieudanych'].filter(Boolean).join(' · ')),el('div','p',z.gdzie));
+  if(z.uwaga)g.append(el('div','zle',z.uwaga));if(z.blad&&z.stan!='gotowe')g.append(el('div','zle',z.blad));
+  const w=el('div','w','',g);if(z.stan=='aktywne')w.append(guzik('Pauza',{akcja:'pauza',id:z.id}));if(z.stan=='pauza'||z.stan=='blad'||z.bledne)w.append(guzik('Wznów',{akcja:'wznow',id:z.id}));w.append(guzik('Na początek',{akcja:'gora',id:z.id}),guzik('Usuń z listy',{akcja:'usun',id:z.id}));return w}):[el('p','p','Brak zadań.')]));
+ const p=JSON.stringify(D.presety);if(p!=podpis){podpis=p;const v=F.preset.value;F.preset.replaceChildren(...[...Object.entries(D.presety).map(([k,x])=>[k,x.nazwa]),['','Własny plik .blend']].map(([a,b])=>{const o=el('option','',b);o.value=a;return o}));if(v in D.presety)F.preset.value=v;zmien()}
+}
+function zmien(){const p=D.presety[F.preset.value];for(const i of['lb','lp','lf'])$(i).hidden=!!p;for(const k of['klatki','W','H','paczka'])F[k].value=p?p[k]??'':'';F.klatki.placeholder=p?'':'wszystkie';F.W.placeholder=F.H.placeholder='jak w pliku';F.paczka.placeholder='5'}
+F.preset.onchange=zmien;$('f').onsubmit=e=>{e.preventDefault();const b={akcja:'dodaj'};for(const k of['preset','blend','klatki','W','H','probki','format','paczka'])b[k]=F[k].value;akcja(b)};
+let trwa=false;async function odswiez(){if(trwa)return;trwa=true;try{D=await api('stan');rysuj();document.title='Farma Blender'}catch(e){document.title='Master nie odpowiada'}trwa=false}
+odswiez();setInterval(odswiez,2000);
+</script></body></html>

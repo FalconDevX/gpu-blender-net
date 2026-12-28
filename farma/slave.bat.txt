@@ -1,0 +1,42 @@
+@echo off
+title Farma Blender - slave
+setlocal
+set "D=%LOCALAPPDATA%\FarmaBlender"
+if not exist "%D%" mkdir "%D%"
+
+:start
+set "M=http://@HOST@/@KLUCZ@"
+curl.exe -sf -m 10 "%M%/wersja" -o "%D%\wersja.txt" && goto jest
+set "M=http://@NAZWA@/@KLUCZ@"
+curl.exe -sf -m 10 "%M%/wersja" -o "%D%\wersja.txt" && goto jest
+echo Czekam na mastera...
+timeout /t 5 /nobreak >nul
+goto start
+
+:jest
+set /p W=<"%D%\wersja.txt"
+set "B=%D%\%W%"
+if exist "%B%\blender\blender.exe" goto kod
+echo Pobieram Blendera z mastera (tylko za pierwszym razem)...
+if exist "%B%.tmp" rmdir /s /q "%B%.tmp"
+mkdir "%B%.tmp"
+curl.exe -f --retry 5 "%M%/blender.zip" -o "%D%\blender.zip" || goto blad
+echo Rozpakowuje...
+"%SystemRoot%\System32\tar.exe" -xf "%D%\blender.zip" -C "%B%.tmp" || goto blad
+del "%D%\blender.zip"
+move "%B%.tmp" "%B%" >nul || goto blad
+
+:kod
+for %%F in (slave.py start.py render.py) do curl.exe -sf "%M%/kod/%%F" -o "%D%\%%F" || goto blad
+set "PY="
+for /d %%P in ("%B%\blender\*") do if exist "%%P\python\bin\python.exe" set "PY=%%P\python\bin\python.exe"
+if not defined PY goto blad
+"%PY%" "%D%\slave.py" "%M%" "%B%\blender\blender.exe" "%D%"
+if errorlevel 9 exit /b
+timeout /t 5 /nobreak >nul
+goto start
+
+:blad
+echo Cos poszlo nie tak, probuje jeszcze raz za 15 s...
+timeout /t 15 /nobreak >nul
+goto start

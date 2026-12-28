@@ -1,0 +1,3 @@
+*.bat text eol=crlf
+farma/slave.bat.txt text eol=lf
+* text=auto

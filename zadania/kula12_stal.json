@@ -1,0 +1,12 @@
+{
+  "nazwa": "Wielki wybuch, ujęcie 6: maszyna i piasek",
+  "folder": "animacja",
+  "blend": "wybuch_final11.blend",
+  "skrypt": "kula12.py",
+  "argumenty": ["{W}", "{H}", "6:{f}"],
+  "env": {"MODE": "stal"},
+  "pliki": ["*.py", "proby/rak9.npz", "sym/piasek10/siatka.npz"],
+  "pliki_klatki": ["!sym/kula12/w_{f:4}.npz", "!ember/vdb_dlugi/wybuch_dlugi_{f-240}.vdb", "!sym/piasek10/h_{f:4}.npz"],
+  "wyniki": ["sym/kula12/stal_6_{f:4}.exr"],
+  "klatki": "243-305", "W": 1280, "H": 720, "paczka": 1
+}

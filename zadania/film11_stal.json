@@ -1,0 +1,10 @@
+{
+  "nazwa": "Film 11: maszyna i piasek",
+  "folder": "animacja",
+  "blend": "wybuch_final11.blend",
+  "skrypt": "warstwy11.py",
+  "argumenty": ["stal", "{W}", "{H}", "{a}-{b}:{s}"],
+  "pliki": ["*.py", "sym/piasek10/*.npz"],
+  "wyniki": ["sym/w11_stal/e_{f:4}.exr"],
+  "klatki": "1-740", "W": 1280, "H": 720, "paczka": 10
+}
