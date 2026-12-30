@@ -79,7 +79,8 @@ def linia_zadania(z):
 def pokaz(d):
     if d["publiczny"]:
         print("Slave przez internet: %s   hasło: %s" % (d["publiczny"], d["haslo"]))
-    print("Link dla slave: " + (d["adresy"][-1] if d["adresy"] else "brak sieci"))
+    dom = d["adresy"][1 if d["publiczny"] else 0:]
+    print("Link w domowej sieci: " + (dom[0] if dom else "brak"))
     if d["internet"]:
         print("Internet (VPS): " + d["internet"])
     print("Główny komputer renderuje: " + ("tak" if d["lokalny"] else "nie"))
