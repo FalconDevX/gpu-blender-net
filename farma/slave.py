@@ -1,5 +1,5 @@
 """Slave: pyta mastera o klatki, pobiera pliki, uruchamia Blendera, odsyła wyniki. Uruchamia go slave.bat."""
-import collections, json, os, shutil, socket, subprocess, sys, threading, time, uuid, webbrowser
+import collections, json, os, shutil, socket, ssl, subprocess, sys, threading, time, uuid, webbrowser
 import http.client as hc
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 URL = urlparse(sys.argv[1])
 KLUCZ = URL.path.strip("/")
+TLS = ssl.create_default_context() if URL.scheme == "https" else None
 LOKALNY = "--lokalny" in sys.argv
 if LOKALNY:
     BLENDER, ROOT, BAZA = sys.argv[3:6]
@@ -34,7 +35,10 @@ def mow(t):
 
 def pytaj(m, co, body=None, n=None, na=None, timeout=60):
     """Jedno zapytanie do mastera. na=ścieżka: zapisz odpowiedź do pliku."""
-    c = hc.HTTPConnection(URL.hostname, URL.port or 80, timeout=timeout)
+    if URL.scheme == "https":              # przez internet: szyfrowane, z certyfikatem sprawdzanym jak w przeglądarce
+        c = hc.HTTPSConnection(URL.hostname, URL.port or 443, timeout=timeout, context=TLS)
+    else:
+        c = hc.HTTPConnection(URL.hostname, URL.port or 80, timeout=timeout)
     try:
         c.request(m, "/%s/%s" % (KLUCZ, co), body=body, headers={"Content-Length": str(n)} if n is not None else {})
         r = c.getresponse()

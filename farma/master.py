@@ -378,6 +378,39 @@ def api_koniec(d):
     return {}
 
 
+# ---------- internet: tunel SSH do VPS ----------
+TUNEL = {"stan": "", "p": None}
+
+
+def linki():
+    a = ["http://%s:%d" % (x, CFG["port"]) for x in adresy()]
+    return ["%s/%s" % (x, STAN["klucz"]) for x in ([CFG["publiczny"]] if CFG["publiczny"] else []) + a]
+
+
+def tunel():
+    """Legion sam łączy się z VPS, więc nie trzeba otwierać portów w routerze ani w zaporze."""
+    port = "127.0.0.1:%d:127.0.0.1:%d" % (CFG["port_vps"], CFG["port"])
+    cmd = ["ssh", "-N", "-T", "-R", port, "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=15"]
+    if CFG["klucz_ssh"]:
+        cmd += ["-i", CFG["klucz_ssh"], "-o", "IdentitiesOnly=yes"]
+    while True:
+        TUNEL["stan"] = "łączę z VPS"
+        try:
+            p = TUNEL["p"] = subprocess.Popen(cmd + [CFG["tunel"]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            try:
+                p.wait(8)                  # zły klucz albo adres kończy się szybko
+            except subprocess.TimeoutExpired:
+                TUNEL["stan"] = "połączony"
+                print("Tunel do VPS działa: " + CFG["publiczny"], flush=True)
+            blad = p.stderr.read().decode("utf-8", "replace").strip()[-300:]
+            p.wait()
+        except OSError as e:
+            blad = str(e)
+        TUNEL["stan"] = "rozłączony: " + (blad or "bez komunikatu")
+        print("Tunel do VPS " + TUNEL["stan"], flush=True)
+        time.sleep(15)
+
+
 # ---------- API panelu ----------
 def zostalo(j):
     """Szacowane sekundy do końca, z tempa komputerów, które to zadanie już liczyły."""
@@ -408,7 +441,7 @@ def api_panel():
                     "teraz": sum(len(t["klatki"]) for t in TASKI.values() if t["zad"] == j["id"]), "gdzie": os.path.dirname(os.path.join(CFG["projekt"], j["folder"], j["wyniki"][0])).replace("/", os.sep)})
     sl = [{**{k: s[k] for k in ("id", "nazwa", "karty", "pom", "co", "klatek", "powod", "lokalny", "pauza", "ust")}, "zyje": teraz - s["znak"] < 20, "sek_na_klatke": next((round(c, 1) for (i, _), c in reversed(CZASY.items()) if i == s["id"]), None)} for s in SLAVE.values()]
     pr = {k: {x: p.get(x) for x in ("nazwa", "klatki", "W", "H", "paczka")} for k, p in presety().items()}
-    return {"adresy": ["http://%s:%d/%s" % (a, CFG["port"], STAN["klucz"]) for a in adresy()], "blender": CFG["wersja"], "zip": CFG["zip_gotowy"], "zadania": zad, "slave": sl, "presety": pr, "lokalny": bool(STAN.get("lokalny")), "projekt": CFG["projekt"]}
+    return {"internet": TUNEL["stan"], "publiczny": CFG["publiczny"], "haslo": STAN.get("haslo", "") if CFG["publiczny"] else "", "adresy": linki(), "blender": CFG["wersja"], "zip": CFG["zip_gotowy"], "zadania": zad, "slave": sl, "presety": pr, "lokalny": bool(STAN.get("lokalny")), "projekt": CFG["projekt"]}
 
 
 def api_akcja(d):
@@ -539,9 +572,16 @@ class H(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         host = self.headers.get("Host", "")
         m = self.command
+        zdalny = bool(self.headers.get("X-Forwarded-For") or self.headers.get("X-Forwarded-Proto"))      # przyszło przez VPS
+        if zdalny and not CFG["publiczny"]:
+            return self.zamknij(403, "Połączenia przez internet są wyłączone")
+        if zdalny and cz == [""] and m == "GET":
+            return self.odp(200, STRONA_HASLA.replace("@BLAD@", ""), "text/html; charset=utf-8", X_Frame_Options="DENY")
+        if zdalny and cz == ["wejdz"] and m == "POST":
+            return self.haslo()
         # panel: tylko z tego komputera
         if cz[0] in ("", "panel"):
-            if self.client_address[0] != "127.0.0.1" or host.split(":")[0] not in ("localhost", "127.0.0.1"):
+            if zdalny or self.client_address[0] != "127.0.0.1" or host.split(":")[0] not in ("localhost", "127.0.0.1"):
                 time.sleep(.5)
                 return self.zamknij(403, "Panel działa tylko na głównym komputerze. Tutaj wpisz cały link z panelu.")
             if cz == [""] and m == "GET":
@@ -571,10 +611,11 @@ class H(BaseHTTPRequestHandler):
             if co == ["slave.bat"]:
                 if not re.fullmatch(r"[A-Za-z0-9.-]+(:\d{1,5})?", host):
                     return self.odp(400, "Zły adres")
+                adres = CFG["publiczny"] if zdalny else "http://" + host
                 with open(os.path.join(KOD, "slave.bat.txt"), encoding="utf-8") as f:
                     t = f.read()
                 nazwa = re.sub(r"[^A-Za-z0-9-]", "", socket.gethostname()) or "localhost"
-                for a, b in (("@HOST@", host), ("@NAZWA@", "%s:%d" % (nazwa, CFG["port"])), ("@KLUCZ@", STAN["klucz"])):
+                for a, b in (("@ADRES@", adres), ("@ADRES2@", adres if zdalny else "http://%s:%d" % (nazwa, CFG["port"])), ("@KLUCZ@", STAN["klucz"])):
                     t = t.replace(a, b)
                 return self.odp(200, t.replace("\r\n", "\n").replace("\n", "\r\n"), "application/octet-stream", Content_Disposition='attachment; filename="slave.bat"')
             if co == ["wersja"]:
@@ -596,6 +637,23 @@ class H(BaseHTTPRequestHandler):
         if m == "PUT" and co == ["wynik"]:
             return self.wynik(q)
         return self.zamknij(404, "Nie ma")
+
+    def haslo(self):
+        """Jedna próba na sekundę dla całego świata, więc hasła nie da się odgadnąć próbowaniem."""
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 500:
+            return self.zamknij(413, "Za duże")
+        h = parse_qs(self.rfile.read(n).decode("utf-8", "replace")).get("haslo", [""])[0]
+        if not WEJSCIE.acquire(timeout=10):
+            return self.zamknij(429, "Za dużo prób, poczekaj chwilę.")
+        try:
+            time.sleep(1)
+        finally:
+            WEJSCIE.release()
+        czyste = lambda x: re.sub(r"[^a-z0-9]", "", x.lower()).encode()
+        if secrets.compare_digest(czyste(h), czyste(STAN["haslo"])):
+            return self.odp(303, Location="/" + STAN["klucz"])
+        return self.odp(403, STRONA_HASLA.replace("@BLAD@", "Złe hasło. Spróbuj jeszcze raz."), "text/html; charset=utf-8")
 
     def wynik(self, q):
         with LOCK:
@@ -646,6 +704,9 @@ class H(BaseHTTPRequestHandler):
     do_POST = do_PUT = do_GET
 
 
+WEJSCIE = threading.Lock()
+
+
 class Serwer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = not WIN          # na Windows pozwalałoby to uruchomić dwa mastery naraz
@@ -658,14 +719,29 @@ STRONA = """<!doctype html><html lang=pl><meta charset=utf-8><meta name=viewport
 <script>document.getElementById('a').href=location.pathname.replace(/\\/$/,'')+'/slave.bat'</script></html>"""
 
 
+STRONA_HASLA = """<!doctype html><html lang=pl><meta charset=utf-8><meta name=robots content=noindex><meta name=viewport content="width=device-width"><title>Farma Blender</title>
+<style>body{font:18px/1.5 system-ui;max-width:24rem;margin:16vh auto;padding:0 1rem;background:#17140f;color:#f3e9d8}input,button{font:inherit;width:100%;box-sizing:border-box;padding:.7rem 1rem;border-radius:.5rem;border:1px solid #3a3226;margin-top:.6rem}input{background:#221d16;color:#f3e9d8}button{background:#e8862e;color:#17140f;font-weight:700;cursor:pointer}p{color:#ef7b62}</style>
+<h1>Farma Blender</h1><form method=post action="/wejdz"><label>Hasło z panelu mastera<input name=haslo type=password autofocus required autocomplete=current-password></label><button>Wejdź</button></form><p role=alert>@BLAD@</p></html>"""
+
+
 def main():
     os.makedirs(DANE, exist_ok=True)
     c = wczytaj_json(os.path.join(REPO, "ustawienia.json"))
-    CFG.update(projekt=os.path.expandvars(c["projekt"]), blender=os.path.expandvars(c["blender"]), port=int(c.get("port", 8765)), kod=wersja_kodu())
+    CFG.update(projekt=os.path.expandvars(c["projekt"]), blender=os.path.expandvars(c["blender"]), port=int(c.get("port", 8765)), kod=wersja_kodu(),
+               publiczny=c.get("publiczny", "").rstrip("/"), tunel=c.get("tunel", ""), klucz_ssh=os.path.expandvars(c.get("klucz_ssh", "")), port_vps=int(c.get("port_vps", 8765)))
+    if CFG["publiczny"] and not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d{1,5})?", CFG["publiczny"]):
+        sys.exit("\"publiczny\" w ustawienia.json musi wyglądać tak: https://adres")
+    if CFG["tunel"].startswith("-"):
+        sys.exit("\"tunel\" w ustawienia.json musi wyglądać tak: użytkownik@adres")
     if not os.path.isdir(CFG["projekt"]):
         sys.exit("Nie widzę folderu projektu: %s\nPopraw \"projekt\" w pliku ustawienia.json." % CFG["projekt"])
     STAN.update(wczytaj_json(os.path.join(DANE, "stan.json")) or {})
     STAN.setdefault("klucz", "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(8)))
+    if CFG["publiczny"] and len(STAN["klucz"]) < 24:      # w internecie klucz musi być nie do zgadnięcia
+        STAN["klucz"] = "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(24))
+    if CFG["publiczny"] and not STAN.get("haslo"):
+        h = "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(10))
+        STAN["haslo"] = h[:5] + "-" + h[5:]
     STAN.setdefault("zadania", [])
     STAN.setdefault("slave", {})
     for j in STAN["zadania"]:
@@ -679,12 +755,16 @@ def main():
     przygotuj_blendera()
     threading.Thread(target=straznik, daemon=True).start()
     threading.Thread(target=polecenia, daemon=True).start()
+    if CFG["tunel"]:
+        threading.Thread(target=tunel, daemon=True).start()
     if STAN.get("lokalny"):
         lokalny(True)
     panel = "http://localhost:%d" % CFG["port"]
     print("\nPanel:  %s\n\nLink dla innych komputerów:" % panel)
-    for a in adresy():
-        print("  http://%s:%d/%s" % (a, CFG["port"], STAN["klucz"]))
+    if CFG["publiczny"]:
+        print("  %s   hasło: %s" % (CFG["publiczny"], STAN["haslo"]))
+    for a in linki()[1 if CFG["publiczny"] else 0:]:
+        print("  " + a)
     print("\nNie zamykaj tego okna w trakcie renderowania.\n", flush=True)
     if "--bez-przegladarki" not in sys.argv:
         webbrowser.open(panel)
@@ -693,8 +773,9 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        if LOKALNY["p"]:
-            LOKALNY["p"].terminate()
+        for p in (LOKALNY["p"], TUNEL["p"]):
+            if p:
+                p.terminate()
 
 
 if __name__ == "__main__":

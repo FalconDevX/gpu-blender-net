@@ -18,7 +18,7 @@ form label{display:grid;gap:4px;font-size:13.5px;color:var(--p)}form .sz{grid-co
 .mi{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:4px 16px;margin-top:6px;max-width:620px}.mi span{font-size:13px;color:var(--p);display:flex;justify-content:space-between}.mi b{color:var(--t);font-weight:600}.mi .pas{height:5px;margin:2px 0 4px}.mi .gor b{color:var(--zle)}.mi .gor i{background:var(--zle)}
 </style></head><body><main>
 <h1>Farma Blender</h1>
-<div class="link">Na drugim komputerze wpisz w przeglądarce:<br><b id="adres">...</b><div class="p" id="inne"></div><div class="p" id="zip"></div></div>
+<div class="link">Na drugim komputerze wpisz w przeglądarce:<br><b id="adres">...</b><div id="haslo" hidden>Hasło: <b id="hs"></b></div><div class="p" id="inne"></div><div class="p" id="zip"></div></div>
 <h2>Komputery</h2><div id="slave"></div><p><button id="lok"></button></p>
 <h2>Zadania</h2><div id="zad"></div>
 <h2>Dodaj zadanie</h2>
@@ -44,8 +44,8 @@ function mierniki(p){const d=el('div','mi');for(const k of p.karty||[])d.append(
 const czas=s=>s==null?'':s<90?'zostało ok. '+s+' s':s<5400?'zostało ok. '+Math.round(s/60)+' min':'zostało ok. '+(s/3600).toFixed(1).replace('.',',')+' h';
 const STAN={aktywne:'w kolejce',pauza:'pauza',gotowe:'gotowe',sprawdzam:'sprawdzam plik...',blad:'błąd'};
 function rysuj(){
- $('adres').textContent=D.adresy[0]||'brak sieci';$('inne').textContent=D.adresy.length>1?'Nie działa? Spróbuj: '+D.adresy.slice(1).join('  lub  '):'';
- $('zip').textContent=D.zip?'':'Pakuję Blendera dla innych komputerów, jeszcze chwila...';
+ $('adres').textContent=D.publiczny||D.adresy[0]||'brak sieci';$('haslo').hidden=!D.publiczny;$('hs').textContent=D.haslo;$('inne').textContent=D.adresy.length>1?(D.publiczny?'W domowej sieci szybciej: ':'Nie działa? Spróbuj: ')+D.adresy.slice(1).join('  lub  '):'';
+ $('zip').textContent=(D.internet?'Internet: '+D.internet+'. ':'')+(D.zip?'':'Pakuję Blendera dla innych komputerów, jeszcze chwila...');
  $('lok').textContent=D.lokalny?'Nie renderuj na tym komputerze':'Renderuj też na tym komputerze';$('lok').onclick=()=>akcja({akcja:'lokalny',wl:!D.lokalny});
  if(document.activeElement.tagName!='SELECT'||document.activeElement.form){
  $('slave').replaceChildren(...(D.slave.length?D.slave.map(s=>{const g=el('div','g','',el('span','kr'+(s.zyje&&!s.pauza?' ok':'')),el('b','',s.nazwa+(s.lokalny?' (ten komputer)':'')),el('div','p',s.karty.join(', ')||'nie widzę karty'),el('div','p',s.zyje?[s.co,'klatek: '+s.klatek,s.sek_na_klatke&&s.sek_na_klatke+' s na klatkę'].filter(Boolean).join(' · '):'nie odpowiada'));if(s.zyje)g.append(mierniki(s.pom));if(s.powod)g.append(el('div','zle',s.powod));

@@ -5,9 +5,9 @@ set "D=%LOCALAPPDATA%\FarmaBlender"
 if not exist "%D%" mkdir "%D%"
 
 :start
-set "M=http://@HOST@/@KLUCZ@"
+set "M=@ADRES@/@KLUCZ@"
 curl.exe -sf -m 10 "%M%/wersja" -o "%D%\wersja.txt" && goto jest
-set "M=http://@NAZWA@/@KLUCZ@"
+set "M=@ADRES2@/@KLUCZ@"
 curl.exe -sf -m 10 "%M%/wersja" -o "%D%\wersja.txt" && goto jest
 echo Czekam na mastera...
 timeout /t 5 /nobreak >nul

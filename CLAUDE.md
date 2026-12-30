@@ -20,6 +20,7 @@ Wszystko robi `farma/ster.py` (pełna lista poleceń: `python3 farma/ster.py -h`
 - `lokalny tak` obciąża kartę głównego komputera. Sprawdź najpierw w `stan`, czy nikt na niej nie renderuje.
 - Karta od 85°C w górę: wyłącz ten komputer (`slave NAZWA --wylacz`) i powiedz o tym.
 - Nie pokazuj publicznie linku dla slave ani folderu `dane/`: klucz z linku działa jak hasło.
+- Przez internet slave łączy się z VPS, a stamtąd tunelem SSH z masterem (`publiczny` i `tunel` w `ustawienia.json`). Stan tunelu pokazuje `stan`.
 
 ## Nowe zadanie z własnym skryptem
 

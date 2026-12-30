@@ -25,6 +25,18 @@ Czarne okno zostaw otwarte, bo to ono renderuje.
 
 **Potrzebne:** Windows 10 lub 11, aktualny sterownik karty, ta sama sieć (najlepiej kabel).
 
+## Komputery poza domem
+
+Master może sam połączyć się z Twoim VPS przez SSH. Wtedy na drugim komputerze otwierasz adres z panelu i wpisujesz hasło, bez żadnego SSH.
+
+W `ustawienia.json` dopisz:
+
+- `"publiczny"`: adres strony, na przykład `"https://farma.example.com"`
+- `"tunel"`: konto SSH na VPS, na przykład `"farma@1.2.3.4"`
+- `"klucz_ssh"`: plik klucza do tego konta
+
+Na VPS uruchom raz `vps/instaluj.sh`. Bez własnej domeny użyj adresu `1-2-3-4.sslip.io` (IP serwera z myślnikami).
+
 ## Panel
 
 - **Dodaj zadanie:** wybierz gotowe z listy albo własny plik `.blend`.
