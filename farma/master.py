@@ -91,7 +91,8 @@ def adresy():
         ip += [x for x in socket.gethostbyname_ex(socket.gethostname())[2] if x not in ip]
     except OSError:
         pass
-    return [x for x in ip if not x.startswith(("127.", "169.254."))]
+    ip = [x for x in ip if not x.startswith(("127.", "169.254."))]
+    return sorted(ip, key=lambda x: not x.startswith("192.168."))      # domowa sieć przed adresem z VPN
 
 
 def wersja_kodu():
