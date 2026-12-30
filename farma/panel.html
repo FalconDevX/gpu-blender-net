@@ -15,6 +15,7 @@ button.gl{background:var(--a);border-color:var(--a);color:#17140f;font-weight:60
 form{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;align-items:end;background:var(--k);border:1px solid var(--l);border-radius:10px;padding:16px}
 form label{display:grid;gap:4px;font-size:13.5px;color:var(--p)}form .sz{grid-column:1/-1}form input,form select{background:var(--tlo);width:100%}
 .kr{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--p);margin-right:7px}.kr.ok{background:var(--ok)}[hidden]{display:none!important}
+.mi{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:4px 16px;margin-top:6px;max-width:620px}.mi span{font-size:13px;color:var(--p);display:flex;justify-content:space-between}.mi b{color:var(--t);font-weight:600}.mi .pas{height:5px;margin:2px 0 4px}.mi .gor b{color:var(--zle)}.mi .gor i{background:var(--zle)}
 </style></head><body><main>
 <h1>Farma Blender</h1>
 <div class="link">Na drugim komputerze wpisz w przeglądarce:<br><b id="adres">...</b><div class="p" id="inne"></div><div class="p" id="zip"></div></div>
@@ -38,16 +39,19 @@ async function api(co,b){const r=await fetch('/panel/'+co,{method:b?'POST':'GET'
 async function akcja(b){try{await api('akcja',b);$('blad').textContent=''}catch(e){$('blad').textContent=e.message}odswiez()}
 function guzik(t,b){const e=el('button','',t);e.onclick=()=>akcja(b);return e}
 function wybor(lista,w,opis,f){const s=el('select');s.setAttribute('aria-label',opis);for(const[a,b]of lista){const o=el('option','',b);o.value=a;s.append(o)}s.value=w;s.onchange=()=>f(s.value);return s}
+function miara(n,v,j,mx,zle){if(v==null)return null;const i=el('i');i.style.width=Math.min(100,100*v/mx)+'%';return el('div',zle&&v>=zle?'gor':'','',el('span','',n,el('b','',j)),el('div','pas','',i))}
+function mierniki(p){const d=el('div','mi');for(const k of p.karty||[])d.append(...[miara('Karta',k.obc,k.obc+'%',100),miara('Temp. karty',k.temp,k.temp+'°C',100,85),miara('VRAM',k.pam,(k.pam/1024).toFixed(1)+'/'+(k.pam_max/1024).toFixed(0)+' GB',k.pam_max||1,.97*(k.pam_max||1))].filter(Boolean));d.append(...[miara('Procesor',p.cpu,p.cpu+'%',100),miara('RAM',p.ram,p.ram+'/'+Math.round(p.ram_max)+' GB',p.ram_max||1,.95*(p.ram_max||1))].filter(Boolean));return d}
+const czas=s=>s==null?'':s<90?'zostało ok. '+s+' s':s<5400?'zostało ok. '+Math.round(s/60)+' min':'zostało ok. '+(s/3600).toFixed(1).replace('.',',')+' h';
 const STAN={aktywne:'w kolejce',pauza:'pauza',gotowe:'gotowe',sprawdzam:'sprawdzam plik...',blad:'błąd'};
 function rysuj(){
  $('adres').textContent=D.adresy[0]||'brak sieci';$('inne').textContent=D.adresy.length>1?'Nie działa? Spróbuj: '+D.adresy.slice(1).join('  lub  '):'';
  $('zip').textContent=D.zip?'':'Pakuję Blendera dla innych komputerów, jeszcze chwila...';
  $('lok').textContent=D.lokalny?'Nie renderuj na tym komputerze':'Renderuj też na tym komputerze';$('lok').onclick=()=>akcja({akcja:'lokalny',wl:!D.lokalny});
  if(document.activeElement.tagName!='SELECT'||document.activeElement.form){
- $('slave').replaceChildren(...(D.slave.length?D.slave.map(s=>{const g=el('div','g','',el('span','kr'+(s.zyje?' ok':'')),el('b','',s.nazwa+(s.lokalny?' (ten komputer)':'')),el('div','p',s.karty.join(', ')||'nie widzę karty'),el('div','p',s.zyje?[s.co,s.gpu,'klatek: '+s.klatek].filter(Boolean).join(' · '):'nie odpowiada'));if(s.powod)g.append(el('div','zle',s.powod));
+ $('slave').replaceChildren(...(D.slave.length?D.slave.map(s=>{const g=el('div','g','',el('span','kr'+(s.zyje&&!s.pauza?' ok':'')),el('b','',s.nazwa+(s.lokalny?' (ten komputer)':'')),el('div','p',s.karty.join(', ')||'nie widzę karty'),el('div','p',s.zyje?[s.co,'klatek: '+s.klatek,s.sek_na_klatke&&s.sek_na_klatke+' s na klatkę'].filter(Boolean).join(' · '):'nie odpowiada'));if(s.zyje)g.append(mierniki(s.pom));if(s.powod)g.append(el('div','zle',s.powod));
   return el('div','w','',g,wybor([['','Wszystkie zadania'],...D.zadania.map(z=>[z.id,'Tylko: '+z.nazwa])],s.ust.zadanie,'Zadanie',v=>akcja({akcja:'slave',id:s.id,zadanie:v})),wybor(['auto','OPTIX','CUDA','HIP','ONEAPI','CPU'].map(x=>[x,x=='auto'?'Karta: auto':x]),s.ust.gpu,'Tryb karty',v=>akcja({akcja:'slave',id:s.id,gpu:v})),guzik(s.ust.wl?'Wyłącz':'Włącz',{akcja:'slave',id:s.id,wl:!s.ust.wl}))}):[el('p','p','Jeszcze nikt się nie podłączył.')]));}
  $('zad').replaceChildren(...(D.zadania.length?D.zadania.map(z=>{const i=el('i');i.style.width=(z.razem?100*z.gotowe/z.razem:0)+'%';
-  const g=el('div','g','',el('b','',z.nazwa),el('div','pas'+(z.stan=='gotowe'?' ok':''),'',i),el('div','p',[STAN[z.stan],z.gotowe+' z '+z.razem+' klatek',z.teraz&&'teraz liczy się '+z.teraz,z.czeka&&z.czeka+' czeka na dane',z.bledne&&z.bledne+' nieudanych'].filter(Boolean).join(' · ')),el('div','p',z.gdzie));
+  const g=el('div','g','',el('b','',z.nazwa),el('div','pas'+(z.stan=='gotowe'?' ok':''),'',i),el('div','p',[STAN[z.stan],z.gotowe+' z '+z.razem+' klatek',czas(z.zostalo),z.teraz&&'teraz liczy się '+z.teraz,z.czeka&&z.czeka+' czeka na dane',z.bledne&&z.bledne+' nieudanych'].filter(Boolean).join(' · ')),el('div','p',z.gdzie));
   if(z.uwaga)g.append(el('div','zle',z.uwaga));if(z.blad&&z.stan!='gotowe')g.append(el('div','zle',z.blad));
   const w=el('div','w','',g);if(z.stan=='aktywne')w.append(guzik('Pauza',{akcja:'pauza',id:z.id}));if(z.stan=='pauza'||z.stan=='blad'||z.bledne)w.append(guzik('Wznów',{akcja:'wznow',id:z.id}));w.append(guzik('Na początek',{akcja:'gora',id:z.id}),guzik('Usuń z listy',{akcja:'usun',id:z.id}));return w}):[el('p','p','Brak zadań.')]));
  const p=JSON.stringify(D.presety);if(p!=podpis){podpis=p;const v=F.preset.value;F.preset.replaceChildren(...[...Object.entries(D.presety).map(([k,x])=>[k,x.nazwa]),['','Własny plik .blend']].map(([a,b])=>{const o=el('option','',b);o.value=a;return o}));if(v in D.presety)F.preset.value=v;zmien()}

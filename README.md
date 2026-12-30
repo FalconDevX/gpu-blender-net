@@ -16,12 +16,20 @@ Jeden komputer (master) rozdaje klatki. Reszta (slave) tylko się włącza i ren
 
 Gotowe. Blender i pliki pobiorą się same z mastera. Następnym razem wystarczy kliknąć `slave.bat`.
 
+Otworzy się okno, które pokazuje, co komputer liczy, oraz temperaturę i obciążenie karty, procesora i pamięci. Są w nim dwa przyciski:
+
+- **Wstrzymaj:** karta od razu jest wolna, a klatki przejmuje inny komputer. Ten sam przycisk oddaje komputer masterowi.
+- **Zakończ:** zamyka slave'a.
+
+Czarne okno zostaw otwarte, bo to ono renderuje.
+
 **Potrzebne:** Windows 10 lub 11, aktualny sterownik karty, ta sama sieć (najlepiej kabel).
 
 ## Panel
 
 - **Dodaj zadanie:** wybierz gotowe z listy albo własny plik `.blend`.
 - **Komputery:** włączasz, wyłączasz, wybierasz zadanie i tryb karty.
+- **Mierniki:** temperatura i obciążenie każdego komputera (karta tylko NVIDIA).
 - Gotowe klatki są pomijane. Żeby policzyć klatkę od nowa, usuń jej plik.
 - Gdy komputer padnie, jego klatki przejmie inny.
 
@@ -34,4 +42,4 @@ Gotowe. Blender i pliki pobiorą się same z mastera. Następnym razem wystarczy
 
 Link działa jak hasło: slave uruchamia to, co każe master. Podłączaj tylko swoje komputery i tylko w domowej sieci.
 
-Własne gotowe zadania to pliki `.json` w folderze `zadania`.
+Własne gotowe zadania to pliki `.json` w folderze `zadania`. Claude steruje farmą według [CLAUDE.md](CLAUDE.md).

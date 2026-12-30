@@ -1,7 +1,8 @@
 """Slave: pyta mastera o klatki, pobiera pliki, uruchamia Blendera, odsyła wyniki. Uruchamia go slave.bat."""
-import collections, json, os, shutil, socket, subprocess, sys, threading, time, uuid
+import collections, json, os, shutil, socket, subprocess, sys, threading, time, uuid, webbrowser
 import http.client as hc
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 URL = urlparse(sys.argv[1])
@@ -16,12 +17,19 @@ KOD = os.path.dirname(os.path.abspath(__file__))
 UKRYJ = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NVSMI = shutil.which("nvidia-smi")
 
-S = {"task": None, "co": "czekam na zadanie", "stop": threading.Event(), "gpu_tryb": "auto", "proc": None, "wolny": False, "nowy": None, "kod": None}
+S = {"task": None, "co": "czekam na zadanie", "stop": threading.Event(), "gpu_tryb": "auto", "proc": None, "wolny": False, "nowy": None, "kod": None, "pom": {}, "zad": None, "polaczony": False, "klatek": 0, "okno": 0, "pauza": False, "id": None}
+DZIENNIK = collections.deque(maxlen=40)
 POBUDKA = threading.Event()
 
 
 class Przerwane(Exception):
     pass
+
+
+def mow(t):
+    """Wypisuje w konsoli i w oknie."""
+    DZIENNIK.append(time.strftime("%H:%M  ") + t[-600:])
+    print(time.strftime("%H:%M  ") + t, flush=True)
 
 
 def pytaj(m, co, body=None, n=None, na=None, timeout=60):
@@ -72,14 +80,149 @@ def karty():
     return []
 
 
-def obciazenie():
-    if not NVSMI:
-        return ""
+def liczba(x):
     try:
-        w = subprocess.run([NVSMI, "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10, creationflags=UKRYJ).stdout.strip().splitlines()
-        return " | ".join("GPU %s%%, pamięć %.1f/%.0f GB, %s°C" % (a, int(b) / 1024, int(c) / 1024, t) for a, b, c, t in (x.split(", ") for x in w))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return ""
+        v = round(float(x), 1)
+        return int(v) if v == int(v) else v
+    except ValueError:                     # nvidia-smi pisze [N/A], gdy karta czegoś nie podaje
+        return None
+
+
+def karty_teraz():
+    if not NVSMI:
+        return []
+    try:
+        w = subprocess.run([NVSMI, "--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total,power.draw", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10, creationflags=UKRYJ).stdout.strip().splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
+    out = []
+    for x in w:
+        c = [y.strip() for y in x.split(",")]
+        if len(c) == 6:
+            out.append(dict(zip(("nazwa", "obc", "temp", "pam", "pam_max", "moc"), [c[0]] + [liczba(y) for y in c[1:]])))
+    return out
+
+
+def czasy_procesora():
+    """(bezczynny, cały) czas od startu systemu"""
+    if os.name == "nt":
+        import ctypes
+        t = [ctypes.c_ulonglong() for _ in range(3)]
+        ctypes.windll.kernel32.GetSystemTimes(*[ctypes.byref(x) for x in t])
+        return t[0].value, t[1].value + t[2].value      # czas jądra zawiera już bezczynność
+    with open("/proc/stat") as f:
+        v = [int(x) for x in f.readline().split()[1:9]]
+    return v[3] + v[4], sum(v)
+
+
+def pamiec():
+    """(zajęta, cała) pamięć RAM w GB"""
+    if os.name == "nt":
+        import ctypes
+
+        class M(ctypes.Structure):
+            _fields_ = [("dl", ctypes.c_ulong), ("proc", ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in ("cala", "wolna", "a", "b", "c", "d", "e")]
+        m = M()
+        m.dl = ctypes.sizeof(M)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+        return round((m.cala - m.wolna) / 2 ** 30, 1), round(m.cala / 2 ** 30, 1)
+    with open("/proc/meminfo") as f:
+        d = {x.split(":")[0]: int(x.split()[1]) for x in f}
+    return round((d["MemTotal"] - d["MemAvailable"]) / 2 ** 20, 1), round(d["MemTotal"] / 2 ** 20, 1)
+
+
+def mierz():
+    """Co 2 s sprawdza kartę, procesor i pamięć."""
+    stary = czasy_procesora()
+    while True:
+        time.sleep(2)
+        try:
+            nowy = czasy_procesora()
+            cpu = 100 * (1 - (nowy[0] - stary[0]) / max(nowy[1] - stary[1], 1))
+            stary = nowy
+            ram = pamiec()
+            S["pom"] = {"karty": karty_teraz(), "cpu": round(min(max(cpu, 0), 100)), "ram": ram[0], "ram_max": ram[1]}
+        except Exception as e:             # pomiar nie może zatrzymać renderowania
+            S["pom"] = {"blad": str(e)}
+
+
+# ---------- okno na tym komputerze ----------
+class Okno(BaseHTTPRequestHandler):
+    """Tylko podgląd i tylko dla tego komputera."""
+    timeout = 20
+
+    def log_message(self, *_):
+        pass
+
+    def swoj(self):
+        return self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost")
+
+    def do_POST(self):
+        co = self.path if self.swoj() and self.headers.get("X-Farma") == "1" else ""      # obca strona nie doda tego nagłówka
+        if co == "/pauza":
+            S["pauza"] = True
+            przerwij()
+            mow("Wstrzymany na tym komputerze")
+        elif co == "/wznow":
+            S["pauza"] = False
+            mow("Master znów może używać tego komputera")
+        elif co == "/wyjdz":
+            S["pauza"] = True
+            przerwij()
+            mow("Zamykam")
+            threading.Thread(target=wyjdz, daemon=True).start()
+        self.send_response(200 if co in ("/pauza", "/wznow", "/wyjdz") else 403)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self):
+        dobry = self.swoj()
+        if dobry and self.path == "/":
+            with open(os.path.join(KOD, "okno.html"), "rb") as f:
+                t, typ = f.read(), "text/html; charset=utf-8"
+        elif dobry and self.path == "/stan":
+            S["okno"] = time.time()
+            t, typ = json.dumps({"nazwa": socket.gethostname(), "karty": S.get("karty", []), "co": S["co"], "pauza": S["pauza"], "polaczony": S["polaczony"], "master": URL.netloc, "zad": S["zad"], "teraz": time.time(), "klatek": S["klatek"], "pom": S["pom"], "dziennik": list(DZIENNIK)}, ensure_ascii=False).encode(), "application/json"
+        else:
+            t, typ = b"", None
+        self.send_response(200 if typ else 404)
+        self.send_header("Content-Type", typ or "text/plain")
+        self.send_header("Content-Length", str(len(t)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(t)
+
+
+def wyjdz():
+    try:                                   # master od razu oddaje klatki innym, nie czeka minuty
+        pytaj("POST", "stan", json.dumps({"id": S["id"], "wychodze": True}).encode(), timeout=3)
+    except (OSError, Przerwane):
+        pass
+    p = S["proc"]
+    if p:
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            pass
+    os._exit(9)                            # 9: slave.bat kończy pracę
+
+
+class SerwerOkna(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = os.name != "nt"
+
+
+def pokaz_okno(port):
+    time.sleep(4)
+    if time.time() - S["okno"] < 4:        # okno zostało otwarte sprzed ponownego startu
+        return
+    url = "http://127.0.0.1:%d/" % port
+    for z in ("ProgramFiles(x86)", "ProgramFiles"):
+        e = os.path.join(os.environ.get(z, ""), "Microsoft", "Edge", "Application", "msedge.exe")
+        if os.path.exists(e):
+            subprocess.Popen([e, "--app=" + url, "--window-size=560,760"])
+            return
+    webbrowser.open(url)
 
 
 def identyfikator():
@@ -93,14 +236,15 @@ def identyfikator():
 
 def puls():
     ja = {"id": identyfikator(), "nazwa": socket.gethostname(), "karty": karty(), "lokalny": LOKALNY}
+    S["karty"], S["id"] = ja["karty"], ja["id"]
     jest = None
     while True:
-        wolny, task = S["wolny"], S["task"]
+        wolny, task, pauza = S["wolny"], S["task"], S["pauza"]
         try:
-            o = json.loads(pytaj("POST", "stan", json.dumps({**ja, "gpu": obciazenie(), "co": S["co"], "task": task, "wolny": wolny}).encode(), timeout=20))
+            o = json.loads(pytaj("POST", "stan", json.dumps({**ja, "pom": S["pom"], "co": S["co"], "task": task, "wolny": wolny, "pauza": pauza}).encode(), timeout=20))
             if jest is not True:
-                print("Połączono z masterem. Czekam na zadania.", flush=True)
-                jest = True
+                mow("Połączono z masterem.")
+                jest = S["polaczony"] = True
             S["gpu_tryb"] = o["gpu"]
             S["kod"] = S["kod"] or o["kod"]
             if o["stop"] and task == S["task"]:
@@ -108,15 +252,17 @@ def puls():
             if wolny:
                 if o["kod"] != S["kod"]:   # master ma nowszy program: slave.bat pobierze go i ruszy od nowa
                     os._exit(0)
-                S["co"] = "czekam na zadanie" if o["wl"] else "wyłączony przez mastera"
+                S["co"] = "wstrzymany na tym komputerze" if pauza else "czekam na zadanie" if o["wl"] else "wyłączony przez mastera"
                 if o["task"]:
                     S.update(task=o["task"]["id"], wolny=False, nowy=o["task"])
                     S["stop"].clear()
+                    if S["pauza"]:         # ktoś kliknął w tej samej chwili
+                        S["stop"].set()
                     POBUDKA.set()
         except (OSError, Przerwane) as e:
             if jest is not False:
-                print("Nie widzę mastera, próbuję dalej... (%s)" % e, flush=True)
-                jest = False
+                mow("Nie widzę mastera, próbuję dalej... (%s)" % e)
+                jest = S["polaczony"] = False
         time.sleep(3)
 
 
@@ -159,7 +305,7 @@ def pobierz(t):
             zrobione[0] += roz
             S["co"] = "pobieram pliki: %.1f z %.1f GB" % (zrobione[0] / 1e9, ile / 1e9)
     if brak:
-        print("Pobieram %d plików, %.2f GB" % (len(brak), ile / 1e9), flush=True)
+        mow("Pobieram %d plików, %.2f GB" % (len(brak), ile / 1e9))
         S["co"] = "pobieram pliki: 0 z %.1f GB" % (ile / 1e9)
         with ThreadPoolExecutor(4) as ex:
             list(ex.map(jeden, brak))
@@ -176,6 +322,7 @@ def renderuj(t):
     ogon = collections.deque(maxlen=60)
     S["co"] = "uruchamiam Blendera"
     p = S["proc"] = subprocess.Popen(cmd, cwd=os.path.join(ROOT, t["folder"]), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=UKRYJ)
+    zamknij_razem(p)
     if S["stop"].is_set():
         p.kill()
 
@@ -207,6 +354,7 @@ def renderuj(t):
                 wyslij(n)
             rozmiar[n] = r
         S["co"] = "%s, klatki %d-%d, gotowe %d z %d" % (t["nazwa"], t["klatki"][0], t["klatki"][-1], len(wyslane), len(wyn))
+        S["zad"] = {**S["zad"], "gotowe": len(wyslane) * len(t["klatki"]) // len(wyn)}
     try:
         while p.poll() is None:
             time.sleep(1.5)
@@ -228,6 +376,27 @@ def renderuj(t):
         raise RuntimeError("Blender skończył z kodem %s i brakuje %d plików.\n%s" % (p.returncode, len(wyn) - len(wyslane), "\n".join(ogon)))
 
 
+def zamknij_razem(p):
+    """Windows: zamknięcie czarnego okna ma zabić też Blendera, inaczej dalej zajmowałby kartę."""
+    if os.name != "nt":
+        return
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Limity(ctypes.Structure):        # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [("a", ctypes.c_int64), ("b", ctypes.c_int64), ("flagi", w.DWORD), ("c", ctypes.c_size_t), ("d", ctypes.c_size_t), ("e", w.DWORD), ("f", ctypes.c_size_t), ("g", w.DWORD), ("h", w.DWORD),
+                    ("io", ctypes.c_uint64 * 6), ("i", ctypes.c_size_t), ("j", ctypes.c_size_t), ("k", ctypes.c_size_t), ("l", ctypes.c_size_t)]
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateJobObjectW.restype = w.HANDLE
+    k.SetInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+    k.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
+    if "grupa" not in S:                   # uchwyt żyje tak długo jak ten program
+        S["grupa"] = k.CreateJobObjectW(None, None)
+        l = Limity(flagi=0x2000)           # KILL_ON_JOB_CLOSE
+        k.SetInformationJobObject(S["grupa"], 9, ctypes.byref(l), ctypes.sizeof(l))
+    k.AssignProcessToJobObject(S["grupa"], int(p._handle))
+
+
 def nie_usypiaj():
     if os.name == "nt":
         import ctypes
@@ -235,13 +404,17 @@ def nie_usypiaj():
 
 
 def main():
-    zamek = socket.socket()                # jeden slave na komputer
+    port = 8767 if LOKALNY else 8766
     try:
-        zamek.bind(("127.0.0.1", 8767 if LOKALNY else 8766))
+        okno = SerwerOkna(("127.0.0.1", port), Okno)      # zajęty port znaczy, że slave już tu działa
     except OSError:
         print("Slave już działa w innym oknie.")
         time.sleep(5)
         sys.exit(9)
+    threading.Thread(target=okno.serve_forever, daemon=True).start()
+    threading.Thread(target=mierz, daemon=True).start()
+    if not LOKALNY and "--bez-okna" not in sys.argv:
+        threading.Thread(target=pokaz_okno, args=(port,), daemon=True).start()
     os.makedirs(ROOT, exist_ok=True)
     nie_usypiaj()
     S["wolny"] = True
@@ -251,26 +424,28 @@ def main():
             pass
         POBUDKA.clear()
         t, log = S["nowy"], ""
-        print("%s  %s, klatki %d-%d" % (time.strftime("%H:%M"), t["nazwa"], t["klatki"][0], t["klatki"][-1]), flush=True)
+        mow("%s, klatki %d-%d" % (t["nazwa"], t["klatki"][0], t["klatki"][-1]))
         t0 = time.time()
+        S["zad"] = {"nazwa": t["nazwa"], "od": t["klatki"][0], "do": t["klatki"][-1], "gotowe": 0, "razem": len(t["klatki"]), "start": t0}
         try:
             if not LOKALNY:
                 pobierz(t)
             if S["stop"].is_set():
                 raise Przerwane()
             renderuj(t)
-            print("       gotowe w %.0f s" % (time.time() - t0), flush=True)
+            S["klatek"] += len(t["klatki"])
+            mow("Gotowe w %.0f s" % (time.time() - t0))
         except Przerwane:
-            print("       przerwane przez mastera", flush=True)
+            mow("Przerwane, klatki przejmie inny komputer")
         except Exception as e:
             log = str(e)
-            print("       BŁĄD: " + log[-1500:], flush=True)
+            mow("BŁĄD: " + log[-1500:])
         if not S["stop"].is_set():
             try:
                 uparcie(pytaj, "POST", "koniec", json.dumps({"task": t["id"], "log": log}).encode())
             except (OSError, Przerwane):
                 pass
-        S.update(task=None, co="czekam na zadanie")
+        S.update(task=None, zad=None, co="wstrzymany na tym komputerze" if S["pauza"] else "czekam na zadanie")
         S["wolny"] = True
 
 

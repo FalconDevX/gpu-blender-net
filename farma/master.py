@@ -8,11 +8,11 @@ REPO = os.path.dirname(KOD)
 DANE = os.path.join(REPO, "dane")          # stan i paczka z Blenderem, poza gitem
 CISZA = 60                                 # po tylu sekundach bez znaku życia klatki wracają do kolejki
 PROBY = 4                                  # tyle razy próbujemy policzyć klatkę
-WYSYLANE = ("slave.py", "start.py", "render.py")
+WYSYLANE = ("slave.py", "start.py", "render.py", "okno.html")
 WIN = os.name == "nt"
 
 LOCK = threading.RLock()
-SLAVE, TASKI = {}, {}                      # żyją tylko w pamięci
+SLAVE, TASKI, CZASY = {}, {}, {}           # żyją tylko w pamięci; CZASY: (slave, zadanie) -> sekundy na klatkę
 CFG, STAN = {}, {}
 
 
@@ -25,12 +25,21 @@ def wczytaj_json(p, domyslnie=None):
         return domyslnie
 
 
+def zapisz_json(p, d):
+    with open(p + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    for i in range(20):
+        try:
+            return os.replace(p + ".tmp", p)
+        except PermissionError:            # Windows: ktoś właśnie czyta ten plik
+            if i == 19:
+                raise
+            time.sleep(.05)
+
+
 def zapisz_stan():
     with LOCK:
-        p = os.path.join(DANE, "stan.json")
-        with open(p + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(STAN, f, ensure_ascii=False, indent=1)
-        os.replace(p + ".tmp", p)
+        zapisz_json(os.path.join(DANE, "stan.json"), STAN)
 
 
 def wstaw(wzor, **k):
@@ -151,6 +160,7 @@ def nowe_zadanie(d):
     with LOCK:
         STAN["zadania"].append(j)
         zapisz_stan()
+    return {"id": j["id"]}
 
 
 def skanuj(j):
@@ -302,18 +312,32 @@ def straznik():
 
 
 # ---------- API dla slave ----------
+def czyste_pomiary(d):
+    """Z tego, co przysłał slave, bierzemy tylko znane pola i liczby."""
+    li = lambda x: x if isinstance(x, (int, float)) else None
+    d = d if isinstance(d, dict) else {}
+    k = [{"nazwa": str(x.get("nazwa", ""))[:80], **{n: li(x.get(n)) for n in ("obc", "temp", "pam", "pam_max", "moc")}} for x in d.get("karty", [])[:8]]
+    return {"karty": k, **{n: li(d.get(n)) for n in ("cpu", "ram", "ram_max")}}
+
+
 def api_stan(d):
     i = str(d["id"])[:40]
+    if d.get("wychodze"):                  # ktoś kliknął Zakończ w oknie slave
+        for t in [t for t in TASKI.values() if t["slave"] == i]:
+            zwolnij(t, False)
+        SLAVE.pop(i, None)
+        return {}
     s = SLAVE.setdefault(i, {"id": i, "zle": 0, "powod": "", "klatek": 0})
     s["ust"] = STAN["slave"].setdefault(i, {"wl": True, "gpu": "auto", "zadanie": ""})
     s["ust"]["nazwa"] = s["nazwa"] = str(d.get("nazwa", i))[:60]
-    s.update(znak=time.time(), karty=[str(x)[:80] for x in d.get("karty", [])][:8], gpu=str(d.get("gpu", ""))[:120], co=str(d.get("co", ""))[:300], lokalny=bool(d.get("lokalny")))
+    s.update(znak=time.time(), karty=[str(x)[:80] for x in d.get("karty", [])][:8], pom=czyste_pomiary(d.get("pom")), co=str(d.get("co", ""))[:300], lokalny=bool(d.get("lokalny")))
     moj = d.get("task")
-    if not s["ust"]["wl"]:                 # master wyłączył: slave przerywa, klatki wracają
+    s["pauza"] = bool(d.get("pauza"))
+    if not s["ust"]["wl"] or s["pauza"]:   # wyłączony tu albo wstrzymany na miejscu: slave przerywa, klatki wracają
         for t in [t for t in TASKI.values() if t["slave"] == i]:
             zwolnij(t, False)
     odp = {"wl": s["ust"]["wl"], "gpu": s["ust"]["gpu"], "kod": CFG["kod"], "stop": bool(moj) and moj not in TASKI, "task": None}
-    if s["ust"]["wl"] and not moj and d.get("wolny"):
+    if s["ust"]["wl"] and not s["pauza"] and not moj and d.get("wolny"):
         for t in [t for t in TASKI.values() if t["slave"] == i]:      # slave uruchomiony od nowa
             zwolnij(t, False)
         t = przydziel(s)
@@ -328,6 +352,8 @@ def api_koniec(d):
         return {}
     s, j = SLAVE.get(t["slave"]), zadanie(t["zad"])
     brak = zwolnij(t, True)
+    if not brak:
+        CZASY[t["slave"], t["zad"]] = (time.time() - t["start"]) / len(t["klatki"])
     if s:
         s["klatek"] += len(t["klatki"]) - len(brak)
         s["zle"] = s["zle"] + 1 if brak else 0
@@ -352,6 +378,14 @@ def api_koniec(d):
 
 
 # ---------- API panelu ----------
+def zostalo(j):
+    """Szacowane sekundy do końca, z tempa komputerów, które to zadanie już liczyły."""
+    if j["stan"] != "aktywne":
+        return None
+    tempo = sum(1 / c for (i, z), c in CZASY.items() if z == j["id"] and c > 0 and i in SLAVE and SLAVE[i]["ust"]["wl"] and not SLAVE[i]["pauza"] and SLAVE[i]["ust"]["zadanie"] in ("", z) and time.time() - SLAVE[i]["znak"] < 20)
+    return round((len(j["klatki"]) - len(gotowe(j))) / tempo) if tempo else None
+
+
 LOKALNY = {"p": None}
 
 
@@ -369,9 +403,9 @@ def api_panel():
     for j in STAN["zadania"]:
         g = len(gotowe(j)) if j["klatki"] else 0
         czeka = sum(not ma_dane(j, f) for f in j["klatki"] if f not in gotowe(j)) if any(w[0] == "!" for w in j["pliki_klatki"]) else 0
-        zad.append({"czeka": czeka, "id": j["id"], "nazwa": j["nazwa"], "stan": j["stan"], "blad": j["blad"], "uwaga": j.get("uwaga", ""), "gotowe": g, "razem": len(j["klatki"]), "bledne": len(bledne(j)) if j["klatki"] else 0,
+        zad.append({"czeka": czeka, "zostalo": zostalo(j), "id": j["id"], "nazwa": j["nazwa"], "stan": j["stan"], "blad": j["blad"], "uwaga": j.get("uwaga", ""), "gotowe": g, "razem": len(j["klatki"]), "bledne": len(bledne(j)) if j["klatki"] else 0,
                     "teraz": sum(len(t["klatki"]) for t in TASKI.values() if t["zad"] == j["id"]), "gdzie": os.path.dirname(os.path.join(CFG["projekt"], j["folder"], j["wyniki"][0])).replace("/", os.sep)})
-    sl = [{**{k: s[k] for k in ("id", "nazwa", "karty", "gpu", "co", "klatek", "powod", "lokalny", "ust")}, "zyje": teraz - s["znak"] < 20} for s in SLAVE.values()]
+    sl = [{**{k: s[k] for k in ("id", "nazwa", "karty", "pom", "co", "klatek", "powod", "lokalny", "pauza", "ust")}, "zyje": teraz - s["znak"] < 20, "sek_na_klatke": next((round(c, 1) for (i, _), c in reversed(CZASY.items()) if i == s["id"]), None)} for s in SLAVE.values()]
     pr = {k: {x: p.get(x) for x in ("nazwa", "klatki", "W", "H", "paczka")} for k, p in presety().items()}
     return {"adresy": ["http://%s:%d/%s" % (a, CFG["port"], STAN["klucz"]) for a in adresy()], "blender": CFG["wersja"], "zip": CFG["zip_gotowy"], "zadania": zad, "slave": sl, "presety": pr, "lokalny": bool(STAN.get("lokalny")), "projekt": CFG["projekt"]}
 
@@ -379,7 +413,7 @@ def api_panel():
 def api_akcja(d):
     a = d["akcja"]
     if a == "dodaj":
-        nowe_zadanie(d)
+        return nowe_zadanie(d)
     elif a == "lokalny":
         lokalny(bool(d["wl"]))
         for i, u in STAN["slave"].items():
@@ -422,6 +456,42 @@ def api_akcja(d):
             STAN["zadania"].insert(0, j)
     zapisz_stan()
     return {}
+
+
+# ---------- polecenia z plików: tak steruje Claude (farma/ster.py) ----------
+def polecenia():
+    we, wy, st = os.path.join(DANE, "polecenia"), os.path.join(DANE, "odpowiedzi"), os.path.join(DANE, "status.json")
+    os.makedirs(we, exist_ok=True)
+    os.makedirs(wy, exist_ok=True)
+    ost = 0
+    while True:
+        time.sleep(.5)
+        try:
+            for p in sorted(glob.glob(os.path.join(we, "*.json"))):
+                n = os.path.basename(p)
+                swieze = time.time() - os.path.getmtime(p) < 120      # stare polecenie nie może ruszyć po dniach
+                try:
+                    d = wczytaj_json(p)
+                    if not swieze:
+                        o = {"blad": "Polecenie było za stare"}
+                    else:
+                        with LOCK:
+                            o = {"ok": api_akcja(d)}
+                except Exception as e:
+                    o = {"blad": "%s: %s" % (type(e).__name__, e)}
+                os.remove(p)
+                zapisz_json(os.path.join(wy, n), o)
+                ost = 0
+            if time.time() - ost > 2:
+                with LOCK:
+                    d = api_panel()
+                zapisz_json(st, {"czas": time.time(), **d})
+                for p in glob.glob(os.path.join(wy, "*.json")):
+                    if time.time() - os.path.getmtime(p) > 3600:
+                        os.remove(p)
+                ost = time.time()
+        except OSError:                    # plik chwilowo zajęty, na przykład przez antywirusa
+            pass
 
 
 # ---------- HTTP ----------
@@ -607,6 +677,7 @@ def main():
     zapisz_stan()
     przygotuj_blendera()
     threading.Thread(target=straznik, daemon=True).start()
+    threading.Thread(target=polecenia, daemon=True).start()
     if STAN.get("lokalny"):
         lokalny(True)
     panel = "http://localhost:%d" % CFG["port"]

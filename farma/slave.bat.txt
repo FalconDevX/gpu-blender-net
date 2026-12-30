@@ -27,7 +27,7 @@ del "%D%\blender.zip"
 move "%B%.tmp" "%B%" >nul || goto blad
 
 :kod
-for %%F in (slave.py start.py render.py) do curl.exe -sf "%M%/kod/%%F" -o "%D%\%%F" || goto blad
+for %%F in (slave.py start.py render.py okno.html) do curl.exe -sf "%M%/kod/%%F" -o "%D%\%%F" || goto blad
 set "PY="
 for /d %%P in ("%B%\blender\*") do if exist "%%P\python\bin\python.exe" set "PY=%%P\python\bin\python.exe"
 if not defined PY goto blad

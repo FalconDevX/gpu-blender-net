@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Slave</title>
+<style>
+:root{--t:#f1e7d6;--p:#a99a83;--tlo:#17140f;--k:#221d16;--l:#3a3226;--a:#e8862e;--ok:#8fbf6a;--zle:#ef7b62}
+*{box-sizing:border-box}body{margin:0;background:var(--tlo);color:var(--t);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:22px 20px}h1{font-size:20px;margin:0;overflow-wrap:anywhere}.p{color:var(--p);font-size:14px;overflow-wrap:anywhere}
+.kr{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--zle);margin-right:8px}.kr.ok{background:var(--ok)}
+.co{background:var(--k);border:1px solid var(--l);border-radius:10px;padding:16px 18px;margin:16px 0 20px}.co b{display:block;font-size:19px;line-height:1.35;overflow-wrap:anywhere}
+.pas{height:9px;background:var(--l);border-radius:5px;overflow:hidden;margin-top:6px}.pas i{display:block;height:100%;width:0;background:var(--a);transition:width .6s}
+.siatka{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:18px 20px}.m .d{font-size:27px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}
+.gor .d{color:var(--zle)}.gor i{background:var(--zle)}h2{font-size:15px;margin:22px 0 8px}
+pre{margin:0;font:12.5px/1.55 Consolas,monospace;color:var(--p);white-space:pre-wrap;overflow-wrap:anywhere;max-height:190px;overflow:auto}
+button{font:inherit;color:var(--t);background:var(--k);border:1px solid var(--l);border-radius:8px;padding:9px 16px;cursor:pointer}button:hover{border-color:var(--a)}button.gl{background:var(--a);border-color:var(--a);color:#17140f;font-weight:600}button:focus-visible{outline:2px solid var(--t);outline-offset:2px}
+.guz{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px}[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){.pas i{transition:none}}
+</style></head><body><main>
+<h1><span class="kr" id="kr"></span><span id="nazwa">...</span></h1><div class="p" id="pol"></div>
+<div class="co"><b id="co">...</b><div class="p" id="ile"></div><div class="pas" id="pp"><i id="pas"></i></div></div>
+<div class="guz"><button id="pz"></button><button id="wy">Zakończ</button></div>
+<div id="karty"></div><h2>Komputer</h2><div class="siatka" id="sys"></div><h2>Dziennik</h2><pre id="dz"></pre>
+</main><script>
+const $=i=>document.getElementById(i),M={};
+function el(t,c,x,...d){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;e.append(...d);return e}
+function miara(gdzie,klucz,n,v,txt,mx,zle){if(v==null)return;let m=M[klucz];if(!m){m=M[klucz]={w:el('div','m'),d:el('div','d'),i:el('i')};m.w.append(el('div','p',n),m.d,el('div','pas','',m.i));gdzie.append(m.w)}
+ m.d.textContent=txt;m.i.style.width=Math.min(100,100*v/(mx||1))+'%';m.w.className='m'+(zle&&v>=zle?' gor':'')}
+const gb=x=>(x/1024).toFixed(1).replace('.',','),czas=s=>s<90?Math.round(s)+' s':Math.floor(s/60)+' min';
+let koniec=false;async function klik(co){try{await fetch('/'+co,{method:'POST',headers:{'X-Farma':'1'}})}catch(e){}if(co!='wyjdz')odswiez(1)}
+$('pz').onclick=()=>klik($('pz').dataset.co);$('wy').onclick=()=>{koniec=true;klik('wyjdz');$('kr').className='kr';$('pol').textContent='Zamknięte. Ten komputer już nie renderuje. Żeby wrócić, uruchom slave.bat.';$('co').textContent='Zakończono';$('ile').textContent='';$('pp').hidden=true;document.querySelector('.guz').hidden=true;setTimeout(()=>window.close(),2500)};
+function rysuj(d){
+ $('pz').textContent=d.pauza?'Pozwól masterowi używać tego komputera':'Wstrzymaj';$('pz').className=d.pauza?'gl':'';$('pz').dataset.co=d.pauza?'wznow':'pauza';
+ document.title='Slave: '+d.nazwa;$('nazwa').textContent=d.nazwa;$('kr').className='kr'+(d.polaczony?' ok':'');$('pol').textContent=d.polaczony?'Połączony z masterem '+d.master:'Szukam mastera '+d.master+'...';
+ const z=d.zad;$('co').textContent=z?z.nazwa:d.co[0].toUpperCase()+d.co.slice(1);$('pp').hidden=!z;
+ $('ile').textContent=z?(/^(pobieram|uruchamiam)/.test(d.co)?d.co[0].toUpperCase()+d.co.slice(1)+'. ':'')+'Klatki '+z.od+'-'+z.do+', gotowe '+z.gotowe+' z '+z.razem+', trwa '+czas(d.teraz-z.start):'Policzone klatki od startu: '+d.klatek;
+ $('pas').style.width=z?100*z.gotowe/z.razem+'%':0;
+ const k=d.pom.karty||[];k.forEach((g,n)=>{let s=$('g'+n);if(!s){s=el('div','siatka');s.id='g'+n;$('karty').append(el('h2','',g.nazwa),s)}
+  miara(s,'o'+n,'Obciążenie karty',g.obc,g.obc+'%',100);miara(s,'t'+n,'Temperatura karty',g.temp,g.temp+'°C',100,85);miara(s,'p'+n,'Pamięć karty',g.pam,gb(g.pam)+' z '+gb(g.pam_max)+' GB',g.pam_max,.97*g.pam_max);miara(s,'w'+n,'Pobór prądu',g.moc,g.moc+' W',450)});
+ if(!k.length&&!$('brak')&&d.pom.cpu!=null){const b=el('p','p','Temperaturę i obciążenie karty umiem odczytać tylko z kart NVIDIA. Karta tutaj: '+(d.karty.join(', ')||'nie znaleziono'));b.id='brak';$('karty').append(b)}
+ miara($('sys'),'cpu','Procesor',d.pom.cpu,d.pom.cpu+'%',100);miara($('sys'),'ram','Pamięć RAM',d.pom.ram,d.pom.ram+' z '+Math.round(d.pom.ram_max)+' GB',d.pom.ram_max,.95*d.pom.ram_max);
+ $('dz').textContent=d.dziennik.slice().reverse().join('\n')}
+async function odswiez(raz){if(koniec)return;try{const d=await(await fetch('/stan')).json();if(!koniec)rysuj(d)}catch(e){$('kr').className='kr';$('pol').textContent='Slave nie działa. Uruchom slave.bat.'}if(!raz)setTimeout(odswiez,1500)}odswiez();
+</script></body></html>
